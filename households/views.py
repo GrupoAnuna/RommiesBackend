@@ -181,7 +181,7 @@ class HouseholdViewSet(viewsets.ModelViewSet):
     def members(self, request, pk=None):
         household = self.get_object()
         memberships = household.memberships.select_related('user')
-        return Response(MembershipSerializer(memberships, many=True).data)
+        return Response(MembershipSerializer(memberships, many=True, context={'request': request}).data)
 
     @extend_schema(
         methods=['PATCH'],
@@ -242,4 +242,4 @@ class HouseholdViewSet(viewsets.ModelViewSet):
         else:
             target.role = role
             target.save(update_fields=['role'])
-        return Response(MembershipSerializer(target).data)
+        return Response(MembershipSerializer(target, context={'request': request}).data)

@@ -261,6 +261,52 @@ class MembersTests(HouseholdTestCase):
             [('owner@example.com', 'owner'), ('admin@example.com', 'admin'), ('member@example.com', 'member')],
         )
 
+    def test_members_include_profile_and_health_data(self):
+        self.admin.name, self.admin.last_name = 'Ana', 'García'
+        self.admin.allergies = 'Penicilina'
+        self.admin.emergency_contact_name = 'Luis'
+        self.admin.emergency_contact_phone = '+52 55 1234 5678'
+        self.admin.save()
+        self.as_user(self.member)
+
+        response = self.client.get(detail_url(self.household) + 'members/')
+
+        admin = next(m for m in response.data if m['user_id'] == str(self.admin.pk))
+        self.assertEqual(
+            {key: admin[key] for key in ('name', 'last_name', 'photo_url', 'allergies',
+                                         'emergency_contact_name', 'emergency_contact_phone')},
+            {'name': 'Ana', 'last_name': 'García', 'photo_url': None, 'allergies': 'Penicilina',
+             'emergency_contact_name': 'Luis', 'emergency_contact_phone': '+52 55 1234 5678'},
+        )
+
+    def test_health_data_is_only_visible_to_members(self):
+        self.member.allergies = 'Nueces'
+        self.member.save()
+
+        # Quien no es miembro no ve la lista (404, como el hogar)
+        self.as_user(self.outsider)
+        response = self.client.get(detail_url(self.household) + 'members/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertNotIn('Nueces', str(response.data))
+
+        # Una invitación pendiente tampoco da acceso
+        Membership.objects.create(household=self.household, user=self.outsider, status=Membership.STATUS_INVITED)
+        self.assertEqual(
+            self.client.get(detail_url(self.household) + 'members/').status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_invited_user_health_data_is_hidden(self):
+        self.outsider.allergies = 'Gluten'
+        self.outsider.save()
+        Membership.objects.create(household=self.household, user=self.outsider, status=Membership.STATUS_INVITED)
+        self.as_user(self.member)
+
+        response = self.client.get(detail_url(self.household) + 'members/')
+
+        invited = next(m for m in response.data if m['user_id'] == str(self.outsider.pk))
+        self.assertEqual(invited['allergies'], '')
+
     def test_owner_changes_role(self):
         self.as_user(self.owner)
         response = self.client.patch(member_url(self.household, self.member), {'role': 'admin'})
