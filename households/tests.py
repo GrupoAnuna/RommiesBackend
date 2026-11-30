@@ -239,9 +239,13 @@ class LeaveTests(HouseholdTestCase):
         self.assertEqual(self.client.post(self.leave_url()).status_code, status.HTTP_204_NO_CONTENT)
         self.assertIsNone(self.household.get_membership(self.member))
 
-    def test_owner_cannot_leave_with_other_members(self):
+    def test_owner_leaving_hands_ownership_to_the_oldest_admin(self):
         self.as_user(self.owner)
-        self.assertEqual(self.client.post(self.leave_url()).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.client.post(self.leave_url()).status_code, status.HTTP_204_NO_CONTENT)
+        self.household.refresh_from_db()
+        self.assertIsNone(self.household.get_membership(self.owner))
+        self.assertEqual(self.household.get_membership(self.admin).role, Membership.ROLE_OWNER)
+        self.assertEqual(self.household.owner, self.admin)
 
     def test_sole_owner_leaving_deletes_household(self):
         self.household.memberships.exclude(user=self.owner).delete()
