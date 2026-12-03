@@ -12,11 +12,14 @@ https://docs.djangoproject.com/en/5.1/ref/settings/
 
 from pathlib import Path
 import os
+import sys
 import dj_database_url
 import firebase_admin
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 from firebase_admin import credentials
+
+from config.encryption import build_fernet, derive_key
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -57,6 +60,23 @@ if not SECRET_KEY:
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env_bool('DJANGO_DEBUG', False)
+
+# `manage.py test`
+TESTING = len(sys.argv) > 1 and sys.argv[1] == 'test'
+
+# Cifra los datos de salud del perfil (alergias y contacto de emergencia) en la base.
+# Una clave Fernet, o varias separadas por comas para rotarla (la primera cifra).
+# En desarrollo y tests, si falta, se deriva de SECRET_KEY; en producción es obligatoria
+FIELD_ENCRYPTION_KEY = os.getenv('FIELD_ENCRYPTION_KEY', '').strip()
+if not FIELD_ENCRYPTION_KEY:
+    if not (DEBUG or TESTING):
+        raise ImproperlyConfigured(
+            'Falta la variable de entorno FIELD_ENCRYPTION_KEY (clave Fernet para los datos de salud). '
+            'Genera una con: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"'
+        )
+    FIELD_ENCRYPTION_KEY = derive_key(SECRET_KEY)
+# Falla al arrancar si la clave no es válida
+build_fernet(FIELD_ENCRYPTION_KEY)
 
 ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1')
 
@@ -188,13 +208,40 @@ MEDIA_URL = 'media/'
 # En Cloud Run el disco es temporal: con GS_BUCKET_NAME los tickets se guardan en Cloud Storage
 GS_BUCKET_NAME = os.getenv('GS_BUCKET_NAME')
 
+DEFAULT_FILE_STORAGE_CONFIG = (
+    {'BACKEND': 'storages.backends.gcloud.GoogleCloudStorage'}
+    if GS_BUCKET_NAME
+    else {'BACKEND': 'django.core.files.storage.FileSystemStorage'}
+)
+
+# Fotos de perfil en Amazon S3: privadas, con URL firmada que caduca en 1 h y sin
+# sobrescribir. Sin AWS_STORAGE_BUCKET_NAME (desarrollo y tests) usan el storage por defecto
+AWS_STORAGE_BUCKET_NAME = os.getenv('AWS_STORAGE_BUCKET_NAME')
+PROFILE_PHOTOS_STORAGE = 'profile_photos'
+
+if AWS_STORAGE_BUCKET_NAME:
+    _s3_options = {
+        'bucket_name': AWS_STORAGE_BUCKET_NAME,
+        'region_name': os.getenv('AWS_S3_REGION_NAME') or None,
+        'signature_version': 's3v4',
+        'default_acl': 'private',
+        'querystring_auth': True,
+        'querystring_expire': 3600,
+        'file_overwrite': False,
+    }
+    # Sin claves en el entorno, boto3 usa su cadena de credenciales habitual
+    if os.getenv('AWS_ACCESS_KEY_ID'):
+        _s3_options['access_key'] = os.getenv('AWS_ACCESS_KEY_ID')
+    if os.getenv('AWS_SECRET_ACCESS_KEY'):
+        _s3_options['secret_key'] = os.getenv('AWS_SECRET_ACCESS_KEY')
+    PROFILE_PHOTOS_STORAGE_CONFIG = {'BACKEND': 'storages.backends.s3.S3Storage', 'OPTIONS': _s3_options}
+else:
+    PROFILE_PHOTOS_STORAGE_CONFIG = DEFAULT_FILE_STORAGE_CONFIG
+
 STORAGES = {
-    'default': (
-        {'BACKEND': 'storages.backends.gcloud.GoogleCloudStorage'}
-        if GS_BUCKET_NAME
-        else {'BACKEND': 'django.core.files.storage.FileSystemStorage'}
-    ),
+    'default': DEFAULT_FILE_STORAGE_CONFIG,
     'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+    PROFILE_PHOTOS_STORAGE: PROFILE_PHOTOS_STORAGE_CONFIG,
 }
 
 # Default primary key field type
@@ -226,7 +273,7 @@ SPECTACULAR_SETTINGS = {
     # Orden y descripción de cada grupo en Swagger
     "TAGS": [
         {"name": "Health", "description": "Estado del servicio."},
-        {"name": "Me", "description": "Usuario autenticado y sus hogares."},
+        {"name": "Me", "description": "Usuario autenticado: perfil, foto, datos de salud, hogares y eliminar cuenta."},
         {"name": "Households", "description": "Hogares, código de invitación, miembros y roles."},
         {"name": "Tasks", "description": "Tareas del hogar."},
         {"name": "Expenses", "description": "Gastos del hogar: quién pagó, cuánto le toca a cada uno y exportar a CSV."},

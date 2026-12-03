@@ -3,6 +3,9 @@ import uuid
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
 
+from .fields import EncryptedTextField
+from .storage import get_profile_photo_storage, profile_photo_path
+
 
 class UserManager(BaseUserManager):
     def create_user(self, email, password=None, **extra_fields):
@@ -27,6 +30,13 @@ class User(AbstractBaseUser, PermissionsMixin):
     # UID de Firebase; vacío solo para cuentas del admin de Django
     firebase_uid = models.CharField(max_length=128, unique=True, null=True, blank=True)
     name = models.CharField(max_length=120, blank=True)
+    last_name = models.CharField(max_length=120, blank=True)
+    # Privada: se entrega con URL firmada (ver PROFILE_PHOTOS_STORAGE en settings)
+    photo = models.ImageField(upload_to=profile_photo_path, storage=get_profile_photo_storage, blank=True)
+    # Datos de salud: cifrados en la base y visibles solo para el usuario y su hogar
+    allergies = EncryptedTextField(max_length=500, blank=True, default='')
+    emergency_contact_name = EncryptedTextField(max_length=120, blank=True, default='')
+    emergency_contact_phone = EncryptedTextField(max_length=32, blank=True, default='')
     locale = models.CharField(max_length=10, default='es-ES')
     created_at = models.DateTimeField(auto_now_add=True)
     is_active = models.BooleanField(default=True)

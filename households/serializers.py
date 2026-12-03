@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from accounts.serializers import photo_url
+
 from .models import CURRENCY_CHOICES, Household, Membership, normalize_join_code
 
 
@@ -63,14 +65,40 @@ class HouseholdPreviewSerializer(serializers.ModelSerializer):
 
 
 class MembershipSerializer(serializers.ModelSerializer):
+    """Integrante del hogar. Solo lo ven los miembros (el endpoint exige membresía)."""
+
     user_id = serializers.UUIDField(source='user.id', read_only=True)
     email = serializers.EmailField(source='user.email', read_only=True)
     name = serializers.CharField(source='user.name', read_only=True)
+    last_name = serializers.CharField(source='user.last_name', read_only=True)
+    photo_url = serializers.SerializerMethodField()
+    # Datos de salud: vacíos mientras la membresía sea solo una invitación
+    allergies = serializers.SerializerMethodField()
+    emergency_contact_name = serializers.SerializerMethodField()
+    emergency_contact_phone = serializers.SerializerMethodField()
 
     class Meta:
         model = Membership
-        fields = ['id', 'user_id', 'email', 'name', 'role', 'status', 'created_at']
+        fields = [
+            'id', 'user_id', 'email', 'name', 'last_name', 'photo_url', 'role', 'status', 'created_at',
+            'allergies', 'emergency_contact_name', 'emergency_contact_phone',
+        ]
         read_only_fields = ['status', 'created_at']
+
+    def get_photo_url(self, obj) -> str | None:
+        return photo_url(obj.user, self.context.get('request'))
+
+    def _health(self, obj, field):
+        return getattr(obj.user, field) if obj.status == Membership.STATUS_ACTIVE else ''
+
+    def get_allergies(self, obj) -> str:
+        return self._health(obj, 'allergies')
+
+    def get_emergency_contact_name(self, obj) -> str:
+        return self._health(obj, 'emergency_contact_name')
+
+    def get_emergency_contact_phone(self, obj) -> str:
+        return self._health(obj, 'emergency_contact_phone')
 
 
 class MembershipRoleSerializer(serializers.Serializer):

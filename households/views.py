@@ -125,7 +125,8 @@ class HouseholdViewSet(viewsets.ModelViewSet):
     @extend_schema(
         summary='Salir del hogar',
         description=(
-            'El owner debe transferir la propiedad antes si quedan otros miembros. '
+            'Si sale el owner y quedan otros miembros, la propiedad pasa al admin activo más antiguo '
+            '(o, si no hay, al miembro activo más antiguo). Si era el único miembro, se borra el hogar. '
             'No se puede salir con saldo pendiente (ver /balances/).'
         ),
         request=None,
@@ -138,15 +139,19 @@ class HouseholdViewSet(viewsets.ModelViewSet):
 
         if user_balance(household, request.user) != 0:
             raise ValidationError({'detail': BALANCE_PENDING})
-        if membership.is_owner:
-            if household.memberships.active().exclude(pk=membership.pk).exists():
-                raise ValidationError(
-                    {'detail': 'Transfer ownership to another member before leaving the household.'}
-                )
+        # accounts.services importa de este módulo: se importa aquí para evitar el ciclo
+        from accounts.services import next_owner
+
+        heir = next_owner(household, membership)
+        if heir is None:
             # Es el único miembro: salir equivale a borrar el hogar
             household.delete()
         else:
-            membership.delete()
+            with transaction.atomic():
+                # Como al eliminar la cuenta: la propiedad pasa sola (Ajustes no tiene roles en el MVP)
+                if membership.is_owner:
+                    household.transfer_ownership(membership, heir)
+                membership.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
@@ -181,7 +186,7 @@ class HouseholdViewSet(viewsets.ModelViewSet):
     def members(self, request, pk=None):
         household = self.get_object()
         memberships = household.memberships.select_related('user')
-        return Response(MembershipSerializer(memberships, many=True).data)
+        return Response(MembershipSerializer(memberships, many=True, context={'request': request}).data)
 
     @extend_schema(
         methods=['PATCH'],
@@ -242,4 +247,4 @@ class HouseholdViewSet(viewsets.ModelViewSet):
         else:
             target.role = role
             target.save(update_fields=['role'])
-        return Response(MembershipSerializer(target).data)
+        return Response(MembershipSerializer(target, context={'request': request}).data)
